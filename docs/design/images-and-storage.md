@@ -1,10 +1,10 @@
 # Images and storage
 
 How an OCI image reference becomes a bootable disk, how per-VM writable
-state is kept, how the default image is produced, and where everything
+state is kept, how shed's own images are produced, and where everything
 lives on the host. Packages: `internal/image`, `internal/diskfs`,
 `internal/kernel`, `internal/initramfs`, and the `OCIPreparer` and
-`sheduntu` parts of `internal/vm`.
+baked-image parts of `internal/vm`.
 
 ## The two-disk model
 
@@ -74,56 +74,69 @@ keg-only, so two Homebrew prefixes are probed before falling back to
 `mke2fs` is the only external tool the daemon depends on. Growing a disk
 after creation is not implemented.
 
-## The default image: sheduntu
+## Baked images: sheduntu and shedian
 
-`sheduntu` is not a registry image. It is baked locally, once, by
-shed's own machinery, and cached like any other base disk.
-`vm.ensureImage` intercepts the references `sheduntu` and
-`sheduntu:latest` and routes them to `ensureSheduntu`; everything else
-goes to the OCI preparer.
+shed has two images of its own, and neither is a registry image. Each
+is baked locally, once, by shed's own machinery, and cached like any
+other base disk.
+
+| Image | Upstream base | What it is |
+|-------|---------------|------------|
+| `sheduntu` | `ubuntu:26.04` | The default: tools, toolchain managers and a configured shell. |
+| `shedian` | `debian:13` | Plain Debian plus a login user and the basics a container image strips. |
+
+A baked image is a `bakedImage` value in `internal/vm` (name, upstream
+base, version, recipe); `bakedImages` in `baked.go` lists them, and
+adding a third is a table entry and a recipe. `vm.ensureImage`
+intercepts the references `<name>` and `<name>:latest` for each and
+routes them to `ensureBaked`; everything else goes to the OCI preparer.
+The two are independent: each has its own cache files, bake log and
+prune, and baking one never touches the other. In what follows `<name>`
+is `sheduntu` or `shedian`.
 
 ```mermaid
 sequenceDiagram
-    participant M as Manager.ensureSheduntu
+    participant M as Manager.ensureBaked
     participant P as OCIPreparer
     participant B as Backend
     participant A as shedguest (bake VM)
     M->>M: tag = sha256(version + NUL + rendered script)[:12]
-    M->>M: cache hit on base/sheduntu-tag.img + .json? return
-    M->>P: EnsureImage("ubuntu:26.04") -> base disk
+    M->>M: cache hit on base/name-tag.img + .json? return
+    M->>P: EnsureImage(upstream base) -> base disk
     M->>P: EnsureDataDisk(tmp/data.img, 8 GB)
-    M->>B: Start(name=sheduntu-bake, 2 cpu, 2048 MB, GuestConfig{BakeScript})
+    M->>B: Start(name=name-bake, 2 cpu, 2048 MB, GuestConfig{BakeScript})
     B->>A: boot, config
     A->>A: run script with /bin/sh -c
     A->>A: listen 127.0.0.1:1025, ready
     B-->>M: RunningVM
     M->>A: DialGuest(1025)
     A-->>M: tar of merged rootfs (skip list applied)
-    M->>M: BuildBaseDisk(tar, base/sheduntu-tag.img), write .json sidecar
+    M->>M: BuildBaseDisk(tar, base/name-tag.img), write .json sidecar
     M->>A: Shutdown (10 s), Kill
-    M->>M: prune sheduntu-*.img that no VM record references
+    M->>M: prune name-*.img that no VM record references
 ```
 
 Details worth knowing:
 
-- **Cache key.** `SHA-256(sheduntuVersion + "\x00" + renderedScript)`,
-  first 12 hex characters, where the rendered script is
-  `sheduntuScript` with the marker `@@XTERM_GHOSTTY_TERMINFO@@` replaced
-  by the embedded contents of `internal/vm/xterm-ghostty.ti`. Hashing
-  the rendered form means an edit to the embedded file rebakes too. The
-  key covers the recipe and a manually bumped version string, **not**
-  the upstream Ubuntu digest, so a baked image resolves offline with no
-  registry round trip on the create path. Picking up upstream updates
-  means bumping `sheduntuVersion`.
-- **Sidecar.** `base/sheduntu-<tag>.img.json` holds the `ImageInfo` the
-  bake produced: digest `sheduntu:<tag>`, `Cmd` `/bin/bash`, a default
+- **Cache key.** `SHA-256(version + "\x00" + renderedScript)`, first
+  12 hex characters, per image, where the rendered script is the
+  image's script constant with the marker `@@XTERM_GHOSTTY_TERMINFO@@`
+  replaced by the embedded contents of `internal/vm/xterm-ghostty.ti`.
+  Hashing the rendered form means an edit to the embedded file rebakes
+  too (both images). The key covers the recipe and a manually bumped
+  version string, **not** the upstream digest, so a baked image
+  resolves offline with no registry round trip on the create path.
+  Picking up upstream updates means bumping the image's `version`
+  field.
+- **Sidecar.** `base/<name>-<tag>.img.json` holds the `ImageInfo` the
+  bake produced: digest `<name>:<tag>`, `Cmd` `/bin/bash`, a default
   `PATH`. A cache hit requires both files.
 - **The bake VM** is started directly on the backend, bypassing the
   manager's registry and pool. Its serial log is
-  `<cache>/sheduntu-bake.log`, which is where a failed bake tells its
+  `<cache>/<name>-bake.log`, which is where a failed bake tells its
   story. Its data disk lives in a temp directory that is removed
   afterwards. The overall budget is 15 min.
-- **The recipe** is the `sheduntuScript` constant in
+- **The sheduntu recipe** is the `sheduntuScript` constant in
   `internal/vm/sheduntu.go` plus the embedded
   `internal/vm/xterm-ghostty.ti`, run with `set -eux`. Those files are
   the source of truth (the cache tag hashes their exact bytes); what
@@ -176,7 +189,28 @@ Details worth knowing:
      the literal placeholder `<vmname>`, which the agent replaces at
      login.
 
-  Recipe version constant: `sheduntuVersion = "v1"`.
+  Recipe version: `version: "v1"` on the `sheduntu` value.
+- **The shedian recipe** is the `shedianScript` constant in
+  `internal/vm/shedian.go` plus the same embedded terminfo, run with
+  `set -eux`. It is deliberately short: Debian as upstream ships it,
+  plus what a machine you ssh into needs. In order:
+  1. `apt-get install --no-install-recommends` of: `ca-certificates
+     curl sudo procps less nano iproute2 iputils-ping openssh-client`,
+     then `apt-get clean`.
+  2. `tic -x -o /usr/share/terminfo` of Ghostty's `xterm-ghostty`
+     terminfo, for the same reason as in sheduntu: it is about being
+     reachable over ssh, not taste.
+  3. `useradd -m -u 1000 -s /bin/bash dev`; `usermod -aG sudo dev`;
+     `/etc/sudoers.d/dev` containing `dev ALL=(ALL) NOPASSWD:ALL`,
+     mode 0440. The home directory is Debian's own `/etc/skel`
+     (`.bashrc`, `.profile`, `.bash_logout`), mode 0700 as Debian 13
+     defaults.
+  4. `/etc/motd` written with ANSI colour, naming Debian 13, with the
+     `<kernel>` placeholder the agent fills in at login.
+
+  Nothing else: no git, no zsh, no mise, uv, node, starship, gh or
+  Claude Code, and no skel files of shed's. Recipe version:
+  `version: "v1"` on the `shedian` value.
 - **Harvest.** The guest tars its merged root in parent-before-child
   order (tar2ext4 requires it), preserving uid/gid and detecting
   hardlinks by inode, and skips virtual filesystems, `/.shed`,
@@ -184,14 +218,16 @@ Details worth knowing:
   `/root/.ssh/authorized_keys`), sockets and fifos, and apt lists and
   caches. Mount-point directories are emitted first so they exist in
   the image.
-- **Prune.** After a successful bake, every `sheduntu-*.img` and
-  sidecar in the base directory is deleted **except** the fresh bake
-  and every bake some VM record's `image.digest` still points at. VMs
+- **Prune.** After a successful bake, every `<name>-*.img` and
+  sidecar of that image in the base directory is deleted **except** the
+  fresh bake and every bake some VM record's `image.digest` still
+  points at. The other baked image's files are not considered. VMs
   keep booting the bake they were created on; a pinned bake is released
-  when its last VM is removed and the next bake prunes.
+  when its last VM is removed and the next bake of that image prunes.
 
-The bake takes about a minute and prints progress to whoever triggered
-it (`ssh shed new` stdout or a brokered session's stderr).
+A sheduntu bake takes about a minute, a shedian bake a few seconds.
+Both print progress to whoever triggered them (`ssh shed new` stdout or
+a brokered session's stderr).
 
 ## Kernel
 
@@ -269,11 +305,14 @@ kernel/<version>/Image     verified guest kernel
 base/<sha256 hex>.img      base disk per OCI image digest
 base/sheduntu-<tag>.img    baked default image
 base/sheduntu-<tag>.img.json   its ImageInfo sidecar
-sheduntu-bake.log          serial log of the last bake
+base/shedian-<tag>.img     baked Debian image (once used)
+base/shedian-<tag>.img.json    its ImageInfo sidecar
+sheduntu-bake.log          serial log of the last sheduntu bake
+shedian-bake.log           serial log of the last shedian bake
 ```
 
 Deleting the cache directory is always safe; the next start re-fetches
-the kernel and rebuilds base disks (and rebakes sheduntu). Deleting the
+the kernel and rebuilds base disks (and rebakes the baked images). Deleting the
 state directory loses VMs and keys.
 
 ## Design notes
@@ -287,14 +326,14 @@ same architecture Apple's containerization uses.
 Creating a VM is one sparse file instead of a multi-hundred-megabyte
 copy, and N VMs from one image cost one base disk.
 
-**Why bake sheduntu with shed's own VMs rather than Docker or a
+**Why bake images with shed's own VMs rather than Docker or a
 Dockerfile.** No Docker daemon dependency, the bake runs on the exact
 kernel and agent the image will boot on, and the result is harvested
 with full fidelity through the same tar2ext4 path as any image.
 
 **Why the cache key excludes the upstream digest.** Offline resolution
-and a fast create path won over automatic pickup of Ubuntu updates. The
-version bump is the manual valve.
+and a fast create path won over automatic pickup of upstream updates.
+The version bump is the manual valve.
 
 ## Spec notes
 
@@ -305,13 +344,15 @@ version bump is the manual valve.
   read-write as `vdb`.
 - Image platform: `linux/arm64`. Auth: default docker keychain.
 - `ImageInfo.ExposedPorts`: TCP only, ascending.
-- sheduntu references: `sheduntu`, `sheduntu:latest`. Upstream base
-  `ubuntu:26.04`. Cache key: first 12 hex chars of
+- Baked images: `sheduntu` on upstream `ubuntu:26.04`, `shedian` on
+  upstream `debian:13`. References: `<name>`, `<name>:latest`. Cache
+  key: first 12 hex chars of
   `SHA-256(version + "\x00" + renderedScript)`, the script with the
   embedded terminfo spliced in at `@@XTERM_GHOSTTY_TERMINFO@@`. Files
-  `base/sheduntu-<tag>.img` + `.json`. Digest string `sheduntu:<tag>`.
-- Bake VM: name `sheduntu-bake`, 2 cpus, 2048 MB, 8 GB temp data disk,
-  15 min budget, serial log `<cache>/sheduntu-bake.log`, rootfs served
+  `base/<name>-<tag>.img` + `.json`. Digest string `<name>:<tag>`. No
+  baked image's name may be a prefix of another's.
+- Bake VM: name `<name>-bake`, 2 cpus, 2048 MB, 8 GB temp data disk,
+  15 min budget, serial log `<cache>/<name>-bake.log`, rootfs served
   on guest loopback TCP 1025.
 - Bake skip list: `/proc /sys /dev /run /tmp /.shed /lost+found
   /etc/hostname /etc/resolv.conf /root/.ssh/authorized_keys

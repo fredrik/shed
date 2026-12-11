@@ -61,7 +61,7 @@ internal/
   config/             defaults + config.toml
   store/              state directory, vm.json persistence, daemon flock
   keys/               host key, broker key, authorized_keys handling
-  vm/                 Manager, Clone/Rename, OCIPreparer, sheduntu bake
+  vm/                 Manager, Clone/Rename, OCIPreparer, baked images
   vm/vmspec/          shared record types (Spec, VM, State, ImageInfo, Share)
   backend/            Backend and RunningVM interfaces
   backend/vzbackend/  Virtualization.framework implementation
@@ -128,7 +128,7 @@ Two directory trees, with different lifetimes:
   key material, the authorized_keys file, config.toml.
 - **Cache** (`~/Library/Caches/shed/`): things that can be re-fetched
   or rebuilt. The guest kernel, base disks keyed by image digest, the
-  baked sheduntu image.
+  baked images (sheduntu, shedian).
 
 [images-and-storage.md](images-and-storage.md) has the full layout.
 

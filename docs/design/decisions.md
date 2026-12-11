@@ -261,9 +261,12 @@ such as the Ghostty terminfo) and a manual version string, not the
 upstream digest. Old bakes are pruned once no VM references them.
 
 **Consequences.** First use costs about a minute; every later create
-resolves offline. Upstream Ubuntu updates require bumping
-`sheduntuVersion`. The bake exercises exactly the kernel and agent the
-image will run on. The bake VM bypasses the pool.
+resolves offline. Upstream Ubuntu updates require bumping the image's
+`version`. The bake exercises exactly the kernel and agent the
+image will run on. The bake VM bypasses the pool. The machinery is not
+specific to sheduntu: a baked image is a name, an upstream base, a
+version and a recipe, and `shedian` (plain Debian 13) is a second one,
+cached and pruned independently.
 
 ## D19. Non-root default login user; the agent stays root
 
@@ -332,8 +335,8 @@ silently swapped the overlay's lower layer under an upper layer written
 against the old one.
 
 **Decision.** `image.digest` on the record names the base disk
-(`sha256:<hex>` → `base/<hex>.img`, `sheduntu:<tag>` →
-`base/sheduntu-<tag>.img`). Start boots that file while it exists and
+(`sha256:<hex>` → `base/<hex>.img`; for a baked image, `<name>:<tag>` →
+`base/<name>-<tag>.img`). Start boots that file while it exists and
 re-resolves the reference only if it is gone, updating the record and
 logging the move. Bake pruning keeps every bake a record still points
 at.

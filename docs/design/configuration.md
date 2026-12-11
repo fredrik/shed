@@ -141,7 +141,7 @@ needed. Coverage by package:
 - `internal/vm`: create/start/stop/remove flow, pool exhaustion,
   guest-initiated power-off settling the record, start failure →
   `error`, recover demoting `running`, rename and duplicate names,
-  sheduntu reference matching and pruning. Uses `stubbackend` and a
+  baked-image reference matching, pinning and pruning. Uses `stubbackend` and a
   fake preparer.
 - `internal/vm/vmspec`: name validation, MAC stability and
   locally-administered bit.

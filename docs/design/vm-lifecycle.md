@@ -24,7 +24,7 @@ VM
     created       time       UTC
     autostart     bool       start when the daemon starts
   image           ImageInfo  what the image resolved to at create time
-    digest        string     "sha256:..." or "sheduntu:<tag>"
+    digest        string     "sha256:..." or "<baked image>:<tag>"
     entrypoint    []string
     cmd           []string
     env           []string
@@ -42,15 +42,16 @@ VM
 `ImageInfo` is captured at create time, and its `digest` **pins the VM
 to the base disk it was created on**. The base disk path is not stored;
 Start derives it from the digest (`sha256:<hex>` →
-`<cache>/base/<hex>.img`, `sheduntu:<tag>` →
-`<cache>/base/sheduntu-<tag>.img`) and boots that file for as long as it
-exists. Only when the file is gone (cache wiped, or pruned by a daemon
-that predates pinning) does Start fall back to re-resolving
-`spec.image` through the normal image path; it then logs the move and
-replaces the record's `image` block with what the reference yields now.
+`<cache>/base/<hex>.img`; for a baked image such as sheduntu,
+`<name>:<tag>` → `<cache>/base/<name>-<tag>.img`) and boots that file
+for as long as it exists. Only when the file is gone (cache wiped, or
+pruned by a daemon that predates pinning) does Start fall back to
+re-resolving `spec.image` through the normal image path; it then logs
+the move and replaces the record's `image` block with what the
+reference yields now.
 
 Consequences: starting a VM is offline whenever its base disk is
-cached, for registry images too; a moved tag or a new sheduntu bake
+cached, for registry images too; a moved tag or a new bake
 never changes an existing VM's lower layer; and the record's entrypoint,
 cmd, env and exposed ports always describe the base actually booted.
 The reason for pinning is overlayfs: the data disk's upper layer was
@@ -85,7 +86,8 @@ nanoseconds in UTC):
 }
 ```
 
-A sheduntu VM's `image` block has `digest` `"sheduntu:<tag>"`, `cmd`
+A sheduntu VM's `image` block has `digest` `"sheduntu:<tag>"` (a
+shedian VM's, `"shedian:<tag>"`), `cmd`
 `["/bin/bash"]`, a single `PATH` entry in `env`, and no
 `exposed_ports`. `share` is always present as an object, empty when
 nothing is set. `autostart`, `ip` and `last_stop_reason` appear only
@@ -271,11 +273,11 @@ say so and boot on demand.
 - Start preconditions: state `stopped` or `error`, not busy, cpu and
   memory within pool. `running` → no-op success.
 - Start boots the base disk named by `image.digest` (`sha256:<hex>` →
-  `<cache>/base/<hex>.img`; `sheduntu:<tag>` →
-  `<cache>/base/sheduntu-<tag>.img`) when that file exists, with no
-  network. If it is missing, Start re-resolves `spec.image`, replaces
-  the record's `image` block, and logs the move. `image` is otherwise
-  never updated after create.
+  `<cache>/base/<hex>.img`; `<name>:<tag>` →
+  `<cache>/base/<name>-<tag>.img` for a baked image) when that file
+  exists, with no network. If it is missing, Start re-resolves
+  `spec.image`, replaces the record's `image` block, and logs the move.
+  `image` is otherwise never updated after create.
 - Record serialization: `encoding/json`, two-space indent, trailing
   newline; `created` RFC 3339 nano UTC; `omitempty` on `autostart`,
   `ip`, `last_stop_reason`, and all `image` fields except `digest`,

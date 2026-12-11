@@ -90,7 +90,7 @@ func cmdNew(deps Deps) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&imageRef, "image", "", "OCI image (default "+deps.Cfg.DefaultImage+")")
+	c.Flags().StringVar(&imageRef, "image", "", "sheduntu, shedian, or any OCI image (default "+deps.Cfg.DefaultImage+")")
 	c.Flags().IntVar(&cpus, "cpu", 0, "vCPUs")
 	c.Flags().IntVar(&memoryMB, "memory", 0, "memory in MB")
 	c.Flags().IntVar(&diskGB, "disk", 0, "disk in GB")
@@ -359,11 +359,13 @@ OCI image in about a second. The disk persists; stopped vms cost nothing
 but disk. Your plan is a pool of cpu/memory/disk shared by all vms.
 
 The default image is sheduntu: Ubuntu 26.04 with common tools preinstalled,
-baked locally on first use (any OCI image works via --image).
+baked locally on first use. shedian is the plain one: Debian 13 with a dev
+user and little else. Any OCI image works via --image.
 
   ssh mybox@shed                     shell in as dev (passwordless sudo);
                                      creates the vm first if it doesn't exist
   ssh shed new mybox                 create + start without a shell (sheduntu)
+  ssh shed new deb --image shedian   plain Debian 13
   ssh shed new web --image nginx     any OCI image works
   ssh shed ls -l                     fleet + pool usage
   ssh shed stop mybox                release cpu/memory

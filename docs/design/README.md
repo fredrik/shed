@@ -20,7 +20,7 @@ on the code.
 | [ssh-gateway.md](ssh-gateway.md) | Username routing, authentication, brokering sessions into a VM, scp/sftp, `-L` |
 | [http-front-door.md](http-front-door.md) | `<vm>.shed.localhost` routing, port selection, private-by-default and share links |
 | [vm-lifecycle.md](vm-lifecycle.md) | The manager, state machine, resource pool, crash recovery, clone and rename, the backend seam |
-| [images-and-storage.md](images-and-storage.md) | OCI pull, tar2ext4 base disks, data disks, overlay, the sheduntu bake, kernel, on-disk layout |
+| [images-and-storage.md](images-and-storage.md) | OCI pull, tar2ext4 base disks, data disks, overlay, the baked images (sheduntu, shedian), kernel, on-disk layout |
 | [guest-agent.md](guest-agent.md) | shedguest as pid 1: root assembly, stage 2, embedded sshd, workload supervision, bake mode |
 | [networking-and-protocols.md](networking-and-protocols.md) | NAT network, vsock ports, the control and forward protocols, DialGuest |
 | [configuration.md](configuration.md) | config.toml, environment, `shedd install` and `shedd doctor`, build and signing |
