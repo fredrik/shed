@@ -123,7 +123,7 @@ func TestStartUsesPinnedSheduntuBase(t *testing.T) {
 	}
 }
 
-func TestReferencedSheduntuTags(t *testing.T) {
+func TestReferencedBakeTags(t *testing.T) {
 	mgr, _ := newTestManager(t)
 	for _, rec := range []*vmspec.VM{
 		{Spec: vmspec.Spec{Name: "a", Image: "sheduntu", CPUs: 1, MemoryMB: 256, DiskGB: 1}, Image: vmspec.ImageInfo{Digest: "sheduntu:aaaaaaaaaaaa"}, State: vmspec.StateStopped},
@@ -139,7 +139,7 @@ func TestReferencedSheduntuTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{"aaaaaaaaaaaa": true, "bbbbbbbbbbbb": true}
-	if got := mgr.referencedSheduntuTags(); !reflect.DeepEqual(got, want) {
+	if got := mgr.referencedBakeTags(sheduntu); !reflect.DeepEqual(got, want) {
 		t.Fatalf("tags = %v, want %v", got, want)
 	}
 }

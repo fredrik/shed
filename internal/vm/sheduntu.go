@@ -1,51 +1,21 @@
 package vm
 
-import (
-	"context"
-	"crypto/sha256"
-	_ "embed"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
-
-	"github.com/fredrik/shed/internal/backend"
-	"github.com/fredrik/shed/internal/diskfs"
-	"github.com/fredrik/shed/internal/vm/vmspec"
-	"github.com/fredrik/shed/internal/vsockproto"
-)
-
 // sheduntu is shed's default image: Ubuntu with the tools you expect
 // already installed, and a shell someone actually chose. It started as a
 // copy of exe.dev's exeuntu and was called that; the taste in here is now
 // shed's own, so the name is too.
 //
-// It is baked locally, once:
-// a throwaway VM boots the upstream Ubuntu image, runs the recipe below,
-// and streams its merged rootfs back to become a cached base image.
-// The cache key covers only the version and the rendered recipe, so a baked image
-// resolves offline — no registry round trip on the create path. Upstream
-// Ubuntu updates are picked up by bumping sheduntuVersion.
+// It is one of shed's baked images; baked.go has the machinery and the
+// cache-key rules. Upstream Ubuntu updates are picked up by bumping
+// version.
+var sheduntu = bakedImage{
+	name:    "sheduntu",
+	base:    "ubuntu:26.04",
+	version: "v1", // bump to force a rebake (e.g. for upstream Ubuntu updates)
+	script:  func() string { return spliceTerminfo(sheduntuScript) },
+}
 
-// xtermGhosttyTerminfo is spliced into the recipe at sheduntuTerminfoMarker.
-// It lives in its own file because terminfo source contains backticks,
-// which a Go raw string cannot hold.
-//
-//go:embed xterm-ghostty.ti
-var xtermGhosttyTerminfo string
-
-const (
-	sheduntuTerminfoMarker = "@@XTERM_GHOSTTY_TERMINFO@@"
-
-	sheduntuName    = "sheduntu"
-	sheduntuBase    = "ubuntu:26.04"
-	sheduntuVersion = "v1" // bump to force a rebake (e.g. for upstream Ubuntu updates)
-
-	sheduntuScript = `set -eux
+const sheduntuScript = `set -eux
 # The Ubuntu OCI image drops /usr/share/doc/*, and that is where Debian
 # ships fzf's shell integration. Keep fzf's examples, nothing else. (Read
 # after the image's own "excludes" file, which is why the zz- name.)
@@ -284,144 +254,3 @@ printf '%b' '
 
 ' > /etc/motd
 `
-)
-
-// renderSheduntuScript is the recipe as the guest runs it, with the
-// embedded files spliced in. Hash this, not sheduntuScript, so a change to
-// an embedded file rebakes too.
-func renderSheduntuScript() string {
-	return strings.Replace(sheduntuScript, sheduntuTerminfoMarker, strings.TrimRight(xtermGhosttyTerminfo, "\n"), 1)
-}
-
-func isSheduntu(ref string) bool {
-	return ref == sheduntuName || ref == sheduntuName+":latest"
-}
-
-// ensureImage resolves any image reference, treating sheduntu specially.
-func (m *Manager) ensureImage(ctx context.Context, ref string, progress io.Writer) (vmspec.ImageInfo, string, error) {
-	if isSheduntu(ref) {
-		return m.ensureSheduntu(ctx, progress)
-	}
-	return m.prep.EnsureImage(ctx, ref)
-}
-
-func (m *Manager) ensureSheduntu(ctx context.Context, progress io.Writer) (vmspec.ImageInfo, string, error) {
-	script := renderSheduntuScript()
-	sum := sha256.Sum256([]byte(sheduntuVersion + "\x00" + script))
-	tag := hex.EncodeToString(sum[:])[:12]
-	imgPath := filepath.Join(m.cfg.CacheDir, "base", "sheduntu-"+tag+".img")
-	infoPath := imgPath + ".json"
-
-	if info, err := loadImageInfo(infoPath); err == nil {
-		if _, err := os.Stat(imgPath); err == nil {
-			return info, imgPath, nil
-		}
-	}
-
-	_, basePath, err := m.prep.EnsureImage(ctx, sheduntuBase)
-	if err != nil {
-		return vmspec.ImageInfo{}, "", fmt.Errorf("sheduntu base %s: %w", sheduntuBase, err)
-	}
-
-	fmt.Fprintf(progress, "creating the sheduntu base image, please hold (first time only)...\n")
-
-	bakeDir, err := os.MkdirTemp("", "shed-bake-*")
-	if err != nil {
-		return vmspec.ImageInfo{}, "", err
-	}
-	defer os.RemoveAll(bakeDir)
-	dataDisk := filepath.Join(bakeDir, "data.img")
-	if err := m.prep.EnsureDataDisk(dataDisk, 8); err != nil {
-		return vmspec.ImageInfo{}, "", fmt.Errorf("bake data disk: %w", err)
-	}
-
-	bctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
-	serialLog := filepath.Join(m.cfg.CacheDir, "sheduntu-bake.log")
-	run, err := m.be.Start(bctx, backend.StartRequest{
-		Spec: vmspec.Spec{
-			Name: "sheduntu-bake", Image: sheduntuBase,
-			CPUs: 2, MemoryMB: 2048, DiskGB: 8,
-			Created: time.Now().UTC(),
-		},
-		BaseDiskPath:  basePath,
-		DataDiskPath:  dataDisk,
-		KernelPath:    m.kernel,
-		SerialLogPath: serialLog,
-		GuestConfig: vsockproto.Config{
-			Hostname:       "sheduntu",
-			AuthorizedKeys: m.guestKeys(),
-			BakeScript:     script,
-		},
-	})
-	if err != nil {
-		return vmspec.ImageInfo{}, "", fmt.Errorf("bake vm: %w (serial log: %s)", err, serialLog)
-	}
-	defer run.Kill()
-
-	conn, err := run.DialGuest(bctx, vsockproto.BakeTarPort)
-	if err != nil {
-		return vmspec.ImageInfo{}, "", fmt.Errorf("fetch baked rootfs: %w", err)
-	}
-	defer conn.Close()
-
-	fmt.Fprintf(progress, "harvesting baked rootfs into base image...\n")
-	if err := diskfs.BuildBaseDisk(conn, imgPath, 16*1024*1024*1024); err != nil {
-		return vmspec.ImageInfo{}, "", fmt.Errorf("build sheduntu base: %w", err)
-	}
-
-	info := vmspec.ImageInfo{
-		Digest: "sheduntu:" + tag,
-		Env:    []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
-		Cmd:    []string{"/bin/bash"},
-	}
-	if err := saveImageInfo(infoPath, info); err != nil {
-		os.Remove(imgPath)
-		return vmspec.ImageInfo{}, "", err
-	}
-
-	shutdownCtx, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel2()
-	run.Shutdown(shutdownCtx)
-
-	keep := m.referencedSheduntuTags()
-	keep[tag] = true
-	pruneOldSheduntu(filepath.Dir(imgPath), keep)
-	return info, imgPath, nil
-}
-
-// pruneOldSheduntu removes superseded sheduntu base images, except those
-// in keep: the fresh bake, plus every bake an existing VM is pinned to
-// (VMs boot the base they were created on; see basedisk.go). A pinned
-// image is released when its last VM is removed and the next bake prunes.
-func pruneOldSheduntu(dir string, keep map[string]bool) {
-	matches, _ := filepath.Glob(filepath.Join(dir, sheduntuName+"-*.img"))
-	for _, m := range matches {
-		if keep[sheduntuTagOf(m)] {
-			continue
-		}
-		os.Remove(m)
-		os.Remove(m + ".json")
-	}
-}
-
-func loadImageInfo(path string) (vmspec.ImageInfo, error) {
-	var info vmspec.ImageInfo
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return info, err
-	}
-	return info, json.Unmarshal(data, &info)
-}
-
-func saveImageInfo(path string, info vmspec.ImageInfo) error {
-	data, err := json.MarshalIndent(info, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
