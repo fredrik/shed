@@ -89,37 +89,41 @@ func TestStartFallsBackWhenPinnedBaseGone(t *testing.T) {
 	}
 }
 
-// A sheduntu VM keeps its bake: no rebake is attempted while the pinned
-// image is on disk, whatever the current recipe hashes to.
-func TestStartUsesPinnedSheduntuBase(t *testing.T) {
-	mgr, be := newTestManager(t)
-	prep := mgr.prep.(*fakePrep)
-	ctx := context.Background()
-	pinned := writeBase(t, mgr.cfg.CacheDir, "sheduntu-abcdefabcdef.img")
+// A VM on a baked image keeps its bake: no rebake is attempted while the
+// pinned image is on disk, whatever the current recipe hashes to.
+func TestStartUsesPinnedBakedBase(t *testing.T) {
+	for _, img := range bakedImages {
+		t.Run(img.name, func(t *testing.T) {
+			mgr, be := newTestManager(t)
+			prep := mgr.prep.(*fakePrep)
+			ctx := context.Background()
+			pinned := writeBase(t, mgr.cfg.CacheDir, img.name+"-abcdefabcdef.img")
 
-	rec := &vmspec.VM{
-		Spec:  vmspec.Spec{Name: "s", Image: "sheduntu", CPUs: 1, MemoryMB: 256, DiskGB: 1},
-		Image: vmspec.ImageInfo{Digest: "sheduntu:abcdefabcdef", Cmd: []string{"/bin/bash"}},
-		State: vmspec.StateStopped,
-	}
-	if err := mgr.st.SaveVM(rec); err != nil {
-		t.Fatal(err)
-	}
-	if err := mgr.Recover(); err != nil {
-		t.Fatal(err)
-	}
+			rec := &vmspec.VM{
+				Spec:  vmspec.Spec{Name: "s", Image: img.name, CPUs: 1, MemoryMB: 256, DiskGB: 1},
+				Image: vmspec.ImageInfo{Digest: img.name + ":abcdefabcdef", Cmd: []string{"/bin/bash"}},
+				State: vmspec.StateStopped,
+			}
+			if err := mgr.st.SaveVM(rec); err != nil {
+				t.Fatal(err)
+			}
+			if err := mgr.Recover(); err != nil {
+				t.Fatal(err)
+			}
 
-	if err := mgr.Start(ctx, "s"); err != nil {
-		t.Fatal(err)
-	}
-	if got := be.LastStart().BaseDiskPath; got != pinned {
-		t.Fatalf("base = %q, want pinned %q", got, pinned)
-	}
-	if prep.calls != 0 {
-		t.Fatal("a bake was attempted (EnsureImage called for the upstream base)")
-	}
-	if got := be.LastStart().GuestConfig.Cmd; !reflect.DeepEqual(got, []string{"/bin/bash"}) {
-		t.Fatalf("guest cmd = %v, want the recorded one", got)
+			if err := mgr.Start(ctx, "s"); err != nil {
+				t.Fatal(err)
+			}
+			if got := be.LastStart().BaseDiskPath; got != pinned {
+				t.Fatalf("base = %q, want pinned %q", got, pinned)
+			}
+			if prep.calls != 0 {
+				t.Fatal("a bake was attempted (EnsureImage called for the upstream base)")
+			}
+			if got := be.LastStart().GuestConfig.Cmd; !reflect.DeepEqual(got, []string{"/bin/bash"}) {
+				t.Fatalf("guest cmd = %v, want the recorded one", got)
+			}
+		})
 	}
 }
 
@@ -129,6 +133,7 @@ func TestReferencedBakeTags(t *testing.T) {
 		{Spec: vmspec.Spec{Name: "a", Image: "sheduntu", CPUs: 1, MemoryMB: 256, DiskGB: 1}, Image: vmspec.ImageInfo{Digest: "sheduntu:aaaaaaaaaaaa"}, State: vmspec.StateStopped},
 		{Spec: vmspec.Spec{Name: "b", Image: "sheduntu", CPUs: 1, MemoryMB: 256, DiskGB: 1}, Image: vmspec.ImageInfo{Digest: "sheduntu:bbbbbbbbbbbb"}, State: vmspec.StateStopped},
 		{Spec: vmspec.Spec{Name: "c", Image: "sheduntu", CPUs: 1, MemoryMB: 256, DiskGB: 1}, Image: vmspec.ImageInfo{Digest: "sheduntu:aaaaaaaaaaaa"}, State: vmspec.StateStopped},
+		{Spec: vmspec.Spec{Name: "d", Image: "shedian", CPUs: 1, MemoryMB: 256, DiskGB: 1}, Image: vmspec.ImageInfo{Digest: "shedian:dddddddddddd"}, State: vmspec.StateStopped},
 		{Spec: vmspec.Spec{Name: "o", Image: "ubuntu:26.04", CPUs: 1, MemoryMB: 256, DiskGB: 1}, Image: vmspec.ImageInfo{Digest: "sha256:0123"}, State: vmspec.StateStopped},
 	} {
 		if err := mgr.st.SaveVM(rec); err != nil {
@@ -140,6 +145,11 @@ func TestReferencedBakeTags(t *testing.T) {
 	}
 	want := map[string]bool{"aaaaaaaaaaaa": true, "bbbbbbbbbbbb": true}
 	if got := mgr.referencedBakeTags(sheduntu); !reflect.DeepEqual(got, want) {
-		t.Fatalf("tags = %v, want %v", got, want)
+		t.Fatalf("sheduntu tags = %v, want %v", got, want)
+	}
+	// Each image's bakes are counted on their own.
+	want = map[string]bool{"dddddddddddd": true}
+	if got := mgr.referencedBakeTags(shedian); !reflect.DeepEqual(got, want) {
+		t.Fatalf("shedian tags = %v, want %v", got, want)
 	}
 }

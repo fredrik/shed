@@ -42,7 +42,7 @@ type bakedImage struct {
 
 // bakedImages is every image shed bakes. No name may be a prefix of
 // another: cache files and digests are told apart by it.
-var bakedImages = []bakedImage{sheduntu}
+var bakedImages = []bakedImage{sheduntu, shedian}
 
 // xtermGhosttyTerminfo is spliced into recipes at terminfoMarker. It lives
 // in its own file because terminfo source contains backticks, which a Go

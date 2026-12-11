@@ -20,6 +20,7 @@ func TestBakedImageFor(t *testing.T) {
 	// refers to it any more, and it is an ordinary registry ref now.
 	for _, ref := range []string{
 		"ubuntu:26.04", "exeuntu", "sheduntu:v1", "notsheduntu", "",
+		"debian:13", "debian", "shedian:13",
 	} {
 		if img, ok := bakedImageFor(ref); ok {
 			t.Errorf("bakedImageFor(%q) matched %q, want no match", ref, img.name)
@@ -79,8 +80,8 @@ func TestPruneOldBakes(t *testing.T) {
 	other := write("ubuntu-26.04.img")
 	// Another baked image's files are not sheduntu's to prune, whatever
 	// their tag.
-	sibling := write("someother-bbbbbbbbbbbb.img")
-	siblingJSON := write("someother-bbbbbbbbbbbb.img.json")
+	sibling := write("shedian-bbbbbbbbbbbb.img")
+	siblingJSON := write("shedian-bbbbbbbbbbbb.img.json")
 
 	pruneOldBakes(dir, sheduntu, map[string]bool{"aaaaaaaaaaaa": true, "cccccccccccc": true})
 
