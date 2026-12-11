@@ -61,10 +61,13 @@ obvious from the code.
 - vsock ports: guest→host control on 2048; guest port-forward listener on
   1024; a baking VM serves its rootfs tar on guest loopback 1025 (see
   internal/vsockproto).
-- The default image "sheduntu" is baked locally on first use by
-  internal/vm/sheduntu.go (recipe and cache-key logic live there); cached
-  as `~/Library/Caches/shed/base/sheduntu-<hash>.img` with a .json sidecar.
-  Recipe or upstream-digest changes rebake on next use (about a minute).
-  VMs are pinned to the base they were created on (vm.json image.digest,
+- shed bakes two images locally on first use: the default "sheduntu"
+  (Ubuntu 26.04, recipe in internal/vm/sheduntu.go) and "shedian" (plain
+  Debian 13, internal/vm/shedian.go). The shared bake and cache-key logic
+  is in internal/vm/baked.go; each is cached as
+  `~/Library/Caches/shed/base/<name>-<hash>.img` with a .json sidecar.
+  A recipe or version change rebakes on next use (sheduntu about a
+  minute, shedian a few seconds); the upstream digest is not part of the
+  key. VMs are pinned to the base they were created on (vm.json image.digest,
   see internal/vm/basedisk.go); a rebake never changes an existing VM's
   lower layer, and prune keeps every bake a VM still references.

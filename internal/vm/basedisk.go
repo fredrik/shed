@@ -13,16 +13,16 @@ import (
 // old one — apt-upgraded libraries in the data disk shadowing a base whose
 // binaries want a newer glibc, say.
 
-// pinnedBaseDisk maps a recorded image digest to its cached base disk.
-// ok is false when the digest is unknown or the file is gone.
+// pinnedBaseDisk maps a recorded image digest to its cached base disk:
+// sha256:<hex> for a registry image, <name>:<tag> for a baked one. ok is
+// false when the digest is unknown or the file is gone.
 func pinnedBaseDisk(cacheDir, digest string) (path string, ok bool) {
 	var name string
-	switch {
-	case strings.HasPrefix(digest, sheduntuName+":"):
-		name = sheduntuName + "-" + strings.TrimPrefix(digest, sheduntuName+":") + ".img"
-	case strings.HasPrefix(digest, "sha256:"):
-		name = strings.TrimPrefix(digest, "sha256:") + ".img"
-	default:
+	if hex, isOCI := strings.CutPrefix(digest, "sha256:"); isOCI {
+		name = hex + ".img"
+	} else if img, tag, isBaked := bakedDigest(digest); isBaked {
+		name = img.fileName(tag)
+	} else {
 		return "", false
 	}
 	path = filepath.Join(cacheDir, "base", name)
@@ -30,24 +30,4 @@ func pinnedBaseDisk(cacheDir, digest string) (path string, ok bool) {
 		return "", false
 	}
 	return path, true
-}
-
-// sheduntuTagOf recovers the bake tag from a cached image path,
-// .../sheduntu-<tag>.img.
-func sheduntuTagOf(imgPath string) string {
-	return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(imgPath), sheduntuName+"-"), ".img")
-}
-
-// referencedSheduntuTags is the set of sheduntu bake tags some VM record
-// still points at. Prune must keep these however old they are.
-func (m *Manager) referencedSheduntuTags() map[string]bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	tags := map[string]bool{}
-	for _, e := range m.vms {
-		if tag, ok := strings.CutPrefix(e.rec.Image.Digest, sheduntuName+":"); ok && tag != "" {
-			tags[tag] = true
-		}
-	}
-	return tags
 }

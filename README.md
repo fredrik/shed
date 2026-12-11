@@ -63,10 +63,23 @@ anything.
 The image is baked locally the first time you use it: a throwaway VM
 boots upstream `ubuntu:26.04`, runs the recipe, and its rootfs becomes
 the cached base image. Takes about a minute, rebakes whenever the recipe
-changes (bump `sheduntuVersion` to pick up upstream Ubuntu updates), and
-old bakes are pruned once no VM uses them. A VM keeps booting the bake it
-was created on; a new bake only affects VMs created after it. Any other
-OCI image works via `--image`.
+changes (bump its `version` in `internal/vm/sheduntu.go` to pick up
+upstream Ubuntu updates), and old bakes are pruned once no VM uses them.
+A VM keeps booting the bake it was created on; a new bake only affects
+VMs created after it.
+
+For the opposite of all that there is shedian: plain Debian 13, baked
+the same way from upstream `debian:13` in a few seconds. It adds only
+what a machine you ssh into needs and a container image leaves out: the
+`dev` user with passwordless sudo, curl and TLS roots, `ps`, `ip`,
+`ping`, `less`, `nano`, an ssh client, and Ghostty's terminfo. No
+toolchains, no shell setup; you land in Debian's stock bash.
+
+```sh
+ssh shed new box --image shedian
+```
+
+Any other OCI image works via `--image` too, as the registry ships it.
 
 ## How it works
 
@@ -136,6 +149,7 @@ bin/shedd doctor     # if something is off
 ssh shed new [name] [--image ref] [--cpu N] [--memory MB] [--disk GB]
              [--autostart] [--no-start] [--json]
                                  # default image: sheduntu; no name picks one
+                                 # --image shedian: plain Debian 13
                                  # --autostart: boot with the daemon
 ssh shed ls [-l] [--json]
 ssh shed start|stop|restart <vm>...

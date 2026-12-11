@@ -162,7 +162,7 @@ is ignored, since both transports terminate at the guest itself.
 
 The guest kernel's console and the agent's stdout/stderr go to a virtio
 console backed by a file, `<state>/vms/<name>/serial.log` (or
-`<cache>/sheduntu-bake.log` for a bake). The file is truncated on each
+`<cache>/<image>-bake.log` for a bake). The file is truncated on each
 boot. It is the first place to look when a VM fails to start, and every
 start error the manager returns names it.
 
